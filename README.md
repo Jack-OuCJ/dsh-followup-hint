@@ -2,15 +2,42 @@
 
 DSH 的「下一条建议」。回复完成后，空输入框会以灰字显示一条后续消息。按 **Tab** 填入可编辑的草稿，再决定是否发送。
 
-## 本地安装
+## 从 GitHub 安装
 
-首版面向 DSH `0.2.3-alpha.3` 至 `<0.3.0`。在插件目录执行下方命令，再重启对应的 DSH 实例。
+需要 DSH `>=0.2.3-alpha.3` 且 `<0.3.0`。启动后，在「插件」的已安装列表中确认 `dsh-followup-hint` 已启用。
+
+### 桌面版
+
+首次使用 DSH 时，先打开一次桌面版以初始化 `desktop` profile。
+
+1. 完全退出 DSH 桌面版。
+2. 在终端执行安装命令。
+
+   ```sh
+   dsh plugin --profile desktop add 'github:Jack-OuCJ/dsh-followup-hint#main'
+   ```
+
+3. 重新打开 DSH 桌面版。
+
+如果 macOS 终端找不到 `dsh`，可用应用包内的 `Contents/Resources/runtime/cli/bin/dsh` 执行同一命令。
+
+### Web 版
+
+1. 在终端执行安装命令。
+
+   ```sh
+   dsh plugin --profile web add 'github:Jack-OuCJ/dsh-followup-hint#main'
+   ```
+
+2. 启动 `dsh web`。服务已运行时，先停止再启动。
+
+## 从本地源码安装
+
+安装到桌面版前，先完全退出 DSH。在插件目录运行下方命令，再重新打开桌面版。安装到 Web 时，将 `desktop` 换成 `web`，然后重启 Web 服务。
 
 ```sh
 dsh plugin --profile desktop add "link:$PWD"
 ```
-
-Web 实例把 `desktop` 换成 `web`。使用 Desktop 自带 CLI 时，先启动一次 Desktop 初始化 profile，完全退出后再运行命令。
 
 ## 模型和数据
 
