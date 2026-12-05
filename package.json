@@ -1,0 +1,33 @@
+{
+  "name": "dsh-followup-hint",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Suggest a follow-up message in the DSH composer after a completed turn.",
+  "type": "module",
+  "main": "./src/host.mjs",
+  "exports": {
+    ".": "./src/host.mjs",
+    "./client": "./src/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": ["src/", "cordis.patch.yml", "SPEC.md"],
+  "scripts": {
+    "test": "node --test"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-llm": ">=0.2.3-alpha.3 <0.3.0",
+    "@deepseek-ai/schemastery": ">=3.20.0-alpha.2 <4"
+  },
+  "dsh": {
+    "engines": {
+      "dsh": ">=0.2.3-alpha.3 <0.3.0"
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": ["@deepseek-ai/dsh-client-ui-conversation"]
+    }
+  }
+}
