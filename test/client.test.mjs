@@ -65,6 +65,7 @@ function setup(t) {
     return { seq: nextSeq++, time: Date.now(), data: { reason: { kind: reason } } }
   }
   let menuOpen = false
+  let blocked = false
   let input = { draft: '', attachmentIds: [], phase: 'plain', draftRev: 0 }
   let capturedRev
   let insertionAllowed = true
@@ -83,6 +84,7 @@ function setup(t) {
     const current = session()
     const { hooks, ...injected } = injectHint?.(sessionId) ?? {}
     const source = hooks?.followupHint
+    const editable = !blocked && !current.removed && !['adjudicating', 'submitting', 'sending'].includes(input.phase)
     root.render(h('div', { 'data-composer-card': '' },
       h('div', { 'data-composer-overlay': '' },
         renderHint({
@@ -94,13 +96,16 @@ function setup(t) {
           useInput: select => select(input),
           inputActions: actions,
         }),
-        menuOpen ? h('div', { role: 'listbox' }) : null),
+        menuOpen ? h('div', { 'data-trigger-menu': '' }, h('div', { role: 'listbox' })) : null),
       h('div', { 'data-input-scroll': '' },
-        h('div', { contentEditable: true, suppressContentEditableWarning: true }, input.draft),
+        h('div', null,
+          h('div', { 'data-composer-input': '', role: 'textbox', contentEditable: editable, suppressContentEditableWarning: true }, input.draft),
+          input.draft === '' && !input.attachmentIds.length ? h('div', { 'data-composer-placeholder': '' }, 'Placeholder') : null,
+        ),
       ),
     ))
   }
-  const editor = () => document.querySelector('[contenteditable="true"]')
+  const editor = () => document.querySelector('[data-composer-input]')
   act(render)
 
   return {
@@ -115,6 +120,8 @@ function setup(t) {
       if ('end' in next) current.end = finish(next.end)
       if ('openState' in next) current.openState = next.openState
       if ('menuOpen' in next) menuOpen = next.menuOpen
+      if ('blocked' in next) blocked = next.blocked
+      if ('removed' in next) current.removed = next.removed
       if ('insertionAllowed' in next) insertionAllowed = next.insertionAllowed
       if ('capturedRev' in next) capturedRev = next.capturedRev
       if ('draft' in next && next.draft !== input.draft) input = { ...input, draft: next.draft, draftRev: input.draftRev + 1 }
@@ -207,6 +214,66 @@ test('keeps a response that arrives while the user is typing, but does not reque
   ui.set({ running: false })
   ui.set({ draft: '' })
   assert.equal(ui.hint(), null)
+  assert.equal(ui.requests.length, 1)
+})
+
+for (const [theme, padding, insets] of [
+  ['standard', '4px 8px 0 14px', ['4px', '14px', '8px']],
+  ['Claude inline', '0px', ['0px', '0px', '0px']],
+]) {
+  test(`anchors the ${theme} suggestion beside the editor and yields to the menu`, async t => {
+    const ui = setup(t)
+    const editor = ui.editor()
+    editor.style.padding = padding
+    ui.set({ running: false })
+    await ui.reply(0)
+    const hint = editor.parentElement.querySelector('[data-dsh-followup-hint]')
+    const placeholder = editor.parentElement.querySelector('[data-composer-placeholder]')
+    assert.deepEqual(['top', 'start', 'end'].map(side => hint.style.getPropertyValue(`--followup-${side}`)), insets)
+    assert.equal(getComputedStyle(placeholder).visibility, 'hidden')
+    ui.set({ menuOpen: true })
+    assert.equal(getComputedStyle(hint).display, 'none')
+    assert.equal(getComputedStyle(placeholder).visibility, 'visible')
+    assert.equal(ui.tab(), false)
+  })
+}
+
+test('follows the resident composer when a model block disables and re-enables editing', async t => {
+  const ui = setup(t)
+  const editor = ui.editor()
+  ui.set({ running: false })
+  await ui.reply(0)
+  ui.set({ blocked: true })
+  assert.equal(ui.editor(), editor)
+  assert.equal(ui.tab(), false)
+  assert.equal(ui.hint(), null)
+  ui.set({ blocked: false })
+  assert.deepEqual(ui.hint(), [suggestion, 'Tab'])
+  assert.equal(ui.tab(), true)
+  assert.equal(ui.requests.length, 1)
+})
+
+test('restores a cached suggestion when the composer leaves the sending phase without a new turn', async t => {
+  const ui = setup(t)
+  ui.set({ running: false })
+  await ui.reply(0)
+  ui.set({ phase: 'sending' })
+  assert.equal(ui.hint(), null)
+  assert.equal(ui.tab(), false)
+  ui.set({ phase: 'plain' })
+  assert.deepEqual(ui.hint(), [suggestion, 'Tab'])
+  assert.equal(ui.requests.length, 1)
+})
+
+test('drops the in-flight prediction when its session is removed', async t => {
+  const ui = setup(t)
+  ui.set({ running: false })
+  ui.set({ removed: true })
+  assert.equal(ui.requests[0].init.signal.aborted, true)
+  await ui.reply(0)
+  ui.set({ removed: false })
+  assert.equal(ui.hint(), null)
+  assert.equal(ui.tab(), false)
   assert.equal(ui.requests.length, 1)
 })
 

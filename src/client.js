@@ -8,7 +8,7 @@ window.__ModuleLoader__.load({
     const slot = 'conversation.input.overlay'
     const menu = '[data-composer-overlay] [role="listbox"]'
     const composingEditor = '[data-composer-composing]'
-    const editableInput = '[data-input-scroll] [contenteditable="true"]'
+    const editableInput = '[data-input-scroll] [data-composer-input][contenteditable="true"]'
     const css = `
       [data-dsh-followup-hint] {
         position: absolute;
@@ -103,17 +103,20 @@ window.__ModuleLoader__.load({
       const observed = React.useRef({ idleTurn: turnKey, sawRun: running })
       const composing = React.useRef(false)
       const composingUntil = React.useRef(0)
-      const [card, setCard] = React.useState(null)
+      const [editor, setEditor] = React.useState(null)
       const [isComposing, setIsComposing] = React.useState(false)
 
+      const currentEditor = () => anchor.current?.closest('[data-composer-card]')?.querySelector(editableInput) ?? null
       const canRequestHint = React.useEffectEvent(() => {
-        const editor = anchor.current?.closest('[data-composer-card]')?.querySelector(editableInput)
-        return empty && !composing.current && editor && !editor.matches(composingEditor)
+        const current = currentEditor()
+        return empty && !composing.current && current && !current.matches(composingEditor)
       })
 
+      // InputBar toggles contenteditable on the same node. During render it still has the previous value.
       React.useLayoutEffect(() => {
-        setCard(anchor.current?.closest('[data-composer-card]') ?? null)
-      }, [])
+        const current = currentEditor()
+        if (current !== editor) setEditor(current)
+      })
 
       React.useLayoutEffect(() => {
         if (removed || running) {
@@ -131,9 +134,9 @@ window.__ModuleLoader__.load({
       }, [running, ready, removed, turnKey, completed, keepHintTurn, requestHint])
 
       const active = ready && !running && completed && empty && !isComposing && hint?.turnKey === turnKey ? hint.text : null
-      const editor = card?.querySelector(editableInput)
 
       React.useLayoutEffect(() => {
+        const card = anchor.current?.closest('[data-composer-card]')
         if (!card) return
         function startComposition(event) {
           if (!editor?.contains(event.target)) return
@@ -151,7 +154,7 @@ window.__ModuleLoader__.load({
           if (!active || !editor?.contains(event.target) || event.defaultPrevented || event.key !== 'Tab') return
           if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.repeat) return
           if (event.isComposing || event.keyCode === 229 || composing.current || Date.now() < composingUntil.current) return
-          if (editor.matches(composingEditor) || card.querySelector(menu)) return
+          if (!editor.matches(editableInput) || editor.matches(composingEditor) || card.querySelector(menu)) return
           const span = inputActions.captureInsertion()
           if (span.draftRev !== draftRev || !inputActions.insertText(active, span)) return
           event.preventDefault()
@@ -165,7 +168,7 @@ window.__ModuleLoader__.load({
           card.removeEventListener('compositionend', endComposition, true)
           card.removeEventListener('keydown', onKey, true)
         }
-      }, [card, editor, active, draftRev, inputActions])
+      }, [editor, active, draftRev, inputActions])
 
       let display = null
       if (active && editor?.parentElement) {
