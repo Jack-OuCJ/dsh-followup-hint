@@ -7,6 +7,8 @@ window.__ModuleLoader__.load({
     const endpoint = '/api/dsh-followup-hint/suggest'
     const slot = 'conversation.input.overlay'
     const menu = '[data-composer-overlay] [role="listbox"]'
+    const composingEditor = '[data-composer-composing]'
+    const editableInput = '[data-input-scroll] [contenteditable="true"]'
     const css = `
       [data-dsh-followup-hint] {
         position: absolute;
@@ -32,81 +34,128 @@ window.__ModuleLoader__.load({
         border: 1px solid var(--dsw-alias-border-l2, currentColor);
         border-radius: 4px;
       }
-      [data-composer-card]:has([data-dsh-followup-hint]):not(:has(${menu})) [data-composer-placeholder] {
+      [data-composer-card]:has([data-dsh-followup-hint]):not(:has(${menu}, ${composingEditor})) [data-composer-placeholder] {
         visibility: hidden;
       }
-      [data-composer-card]:has(${menu}) [data-dsh-followup-hint] {
+      [data-composer-card]:has(${menu}, ${composingEditor}) [data-dsh-followup-hint] {
         display: none;
       }
     `
 
-    function Hint({ sessionId, useSession, useInput, inputActions }) {
+    function createSessionHint(sessionId) {
+      let attempt = null
+      let snapshot = null
+      const listeners = new Set()
+      const source = {
+        getSnapshot: () => snapshot,
+        subscribe(listener) {
+          listeners.add(listener)
+          return () => { listeners.delete(listener) }
+        },
+      }
+      function publish(next) {
+        if (snapshot === next) return
+        snapshot = next
+        for (const listener of listeners) listener()
+      }
+      function keepTurn(turnKey) {
+        if (attempt?.turnKey === turnKey) return
+        attempt?.controller.abort()
+        attempt = null
+        publish(null)
+      }
+      async function request(turnKey) {
+        if (attempt?.turnKey === turnKey) return
+        keepTurn(turnKey)
+        const controller = new AbortController()
+        const current = attempt = { turnKey, controller }
+        try {
+          const response = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sessionId }),
+            signal: controller.signal,
+          })
+          if (response.status !== 200) return
+          const { text } = await response.json()
+          if (attempt === current && typeof text === 'string' && text.length > 0) publish({ turnKey, text })
+        } catch {
+          // A failed or cancelled prediction leaves the composer available.
+        }
+      }
+      return { source, keepTurn, request }
+    }
+
+    function Hint({ useSession, useChat, useInput, inputActions, useFollowupHint, keepHintTurn, requestHint }) {
       const running = useSession(state => state.running)
+      const ready = useSession(state => state.openState === 'open' && !state.removed)
+      const removed = useSession(state => state.removed)
+      const latestEnd = useChat(state => {
+        const { turnOrder, turns } = state.timeline
+        return turns.get(turnOrder.at(-1))?.end ?? null
+      })
+      const turnKey = latestEnd === null ? null : `${latestEnd.seq}:${latestEnd.time}`
+      const completed = latestEnd?.data.reason.kind === 'completed'
+      const hint = useFollowupHint(state => state)
       const draftRev = useInput(state => state.draftRev)
-      const empty = useInput(state => state.phase === 'plain' && state.draft.trim() === '' && state.attachmentIds.length === 0)
+      const empty = useInput(state => state.phase === 'plain' && state.draft === '' && state.attachmentIds.length === 0)
       const anchor = React.useRef(null)
-      const wasRunning = React.useRef(running)
+      const observed = React.useRef({ idleTurn: turnKey, sawRun: running })
       const composing = React.useRef(false)
-      const request = React.useRef(null)
+      const composingUntil = React.useRef(0)
       const [card, setCard] = React.useState(null)
-      const [hint, setHint] = React.useState(null)
+      const [isComposing, setIsComposing] = React.useState(false)
+
+      const canRequestHint = React.useEffectEvent(() => {
+        const editor = anchor.current?.closest('[data-composer-card]')?.querySelector(editableInput)
+        return empty && !composing.current && editor && !editor.matches(composingEditor)
+      })
 
       React.useLayoutEffect(() => {
         setCard(anchor.current?.closest('[data-composer-card]') ?? null)
       }, [])
 
       React.useLayoutEffect(() => {
-        const settled = wasRunning.current && !running
-        wasRunning.current = running
-        setHint(null)
-        if (!settled || !empty || composing.current || !card?.querySelector('[data-input-scroll] [contenteditable="true"]')) return
-
-        const controller = new AbortController()
-        request.current = controller
-        void (async () => {
-          try {
-            const response = await fetch(endpoint, {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ sessionId }),
-              signal: controller.signal,
-            })
-            if (response.status !== 200) return
-            const { text } = await response.json()
-            if (!controller.signal.aborted && typeof text === 'string' && text.length > 0) setHint({ text, draftRev })
-          } catch {
-            // A failed or cancelled prediction leaves the composer available.
-          }
-        })()
-        return () => {
-          controller.abort()
-          if (request.current === controller) request.current = null
+        if (removed || running) {
+          observed.current.sawRun = running
+          keepHintTurn(null)
+          return
         }
-      }, [card, sessionId, running, empty, draftRev])
+        if (!ready || turnKey === null) return
+        keepHintTurn(turnKey)
+        const { sawRun, idleTurn } = observed.current
+        // The running flag can clear before Chat publishes the new turn end.
+        if (sawRun && turnKey === idleTurn) return
+        observed.current = { idleTurn: turnKey, sawRun: false }
+        if (sawRun && completed && canRequestHint()) void requestHint(turnKey)
+      }, [running, ready, removed, turnKey, completed, keepHintTurn, requestHint])
 
-      const active = !running && empty && hint?.draftRev === draftRev ? hint : null
-      const editor = card?.querySelector('[data-input-scroll] [contenteditable="true"]')
+      const active = ready && !running && completed && empty && !isComposing && hint?.turnKey === turnKey ? hint.text : null
+      const editor = card?.querySelector(editableInput)
 
       React.useLayoutEffect(() => {
         if (!card) return
         function startComposition(event) {
           if (!editor?.contains(event.target)) return
           composing.current = true
-          request.current?.abort()
-          setHint(null)
+          setIsComposing(true)
         }
         function endComposition() {
+          if (!composing.current) return
           composing.current = false
+          // Match the editor's guard for Safari's late composition keydown.
+          composingUntil.current = Date.now() + 10
+          setIsComposing(false)
         }
         function onKey(event) {
           if (!active || !editor?.contains(event.target) || event.defaultPrevented || event.key !== 'Tab') return
-          if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.repeat || event.isComposing || composing.current) return
-          if (card.querySelector(menu)) return
+          if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.repeat) return
+          if (event.isComposing || event.keyCode === 229 || composing.current || Date.now() < composingUntil.current) return
+          if (editor.matches(composingEditor) || card.querySelector(menu)) return
           const span = inputActions.captureInsertion()
-          if (span.draftRev !== active.draftRev || !inputActions.insertText(active.text, span)) return
+          if (span.draftRev !== draftRev || !inputActions.insertText(active, span)) return
           event.preventDefault()
           event.stopPropagation()
-          setHint(null)
         }
         card.addEventListener('compositionstart', startComposition, true)
         card.addEventListener('compositionend', endComposition, true)
@@ -116,7 +165,7 @@ window.__ModuleLoader__.load({
           card.removeEventListener('compositionend', endComposition, true)
           card.removeEventListener('keydown', onKey, true)
         }
-      }, [card, editor, active, inputActions])
+      }, [card, editor, active, draftRev, inputActions])
 
       let display = null
       if (active && editor?.parentElement) {
@@ -130,20 +179,35 @@ window.__ModuleLoader__.load({
             '--followup-start': style.paddingLeft,
             '--followup-end': style.paddingRight,
           },
-        }, h('span', null, active.text), h('kbd', null, 'Tab')), editor.parentElement)
+        }, h('span', null, active), h('kbd', null, 'Tab')), editor.parentElement)
       }
       return h(React.Fragment, null, h('span', { hidden: true, ref: anchor }), display)
     }
 
     function apply(ctx) {
+      const hints = new Map()
       ctx.effect(() => {
         const style = document.createElement('style')
         style.textContent = css
         document.head.append(style)
-        return () => style.remove()
+        return () => {
+          for (const hint of hints.values()) hint.keepTurn(null)
+          hints.clear()
+          style.remove()
+        }
       })
       ctx.slots.inject(slot, () => ctx.slots.register(
-        { name: slot, id: 'dsh-followup-hint', order: 100 },
+        {
+          name: slot, id: 'dsh-followup-hint', order: 100,
+          inject(sessionId) {
+            let hint = hints.get(sessionId)
+            if (!hint) {
+              hint = createSessionHint(sessionId)
+              hints.set(sessionId, hint)
+            }
+            return { hooks: { followupHint: hint.source }, keepHintTurn: hint.keepTurn, requestHint: hint.request }
+          },
+        },
         props => h(Hint, { ...props, key: props.sessionId }),
       ))
     }
