@@ -15,7 +15,13 @@ const suggestion = '请汇总验收结果。'
 function setup(t) {
   const dom = new JSDOM('<main></main>')
   const { document } = dom.window
+  const resizeListeners = new Map()
   const globals = {
+    ResizeObserver: class {
+      constructor(callback) { this.callback = callback }
+      observe(element) { resizeListeners.set(this, element) }
+      disconnect() { resizeListeners.delete(this) }
+    },
     window: dom.window,
     document,
     getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
@@ -110,6 +116,14 @@ function setup(t) {
 
   return {
     requests, inserted, editor,
+    observingEditor: () => [...resizeListeners.values()].includes(editor()),
+    resizeEditor() {
+      act(() => {
+        for (const [observer, target] of resizeListeners) {
+          if (target === editor()) observer.callback([{ target }], observer)
+        }
+      })
+    },
     set(next) {
       if ('sessionId' in next) sessionId = next.sessionId
       const current = session()
@@ -237,6 +251,24 @@ for (const [theme, padding, insets] of [
     assert.equal(ui.tab(), false)
   })
 }
+
+test('keeps a visible suggestion on the first line when the composer switches to inline layout', async t => {
+  const ui = setup(t)
+  const editor = ui.editor()
+  editor.style.cssText = 'padding: 4px 8px 0 14px; font: 15px/24px sans-serif'
+  ui.set({ running: false })
+  await ui.reply(0)
+
+  editor.style.cssText = 'padding: 0; font: 14px/24px sans-serif'
+  ui.resizeEditor()
+  const hint = editor.parentElement.querySelector('[data-dsh-followup-hint]')
+  assert.deepEqual(['top', 'start', 'end'].map(side => hint.style.getPropertyValue(`--followup-${side}`)), ['0px', '0px', '0px'])
+  assert.equal(getComputedStyle(hint).fontSize, '14px')
+  assert.equal(ui.tab(), true)
+  assert.equal(ui.observingEditor(), false)
+  assert.equal(editor.textContent, suggestion)
+  assert.equal(ui.requests.length, 1)
+})
 
 test('follows the resident composer when a model block disables and re-enables editing', async t => {
   const ui = setup(t)
