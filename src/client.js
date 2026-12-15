@@ -170,18 +170,27 @@ window.__ModuleLoader__.load({
         }
       }, [editor, active, draftRev, inputActions])
 
+      // Themes can resize the editor after the suggestion mounts without a React render.
+      const alignHint = React.useCallback(element => {
+        function align() {
+          const style = getComputedStyle(editor)
+          element.style.font = style.font
+          element.style.setProperty('--followup-top', style.paddingTop)
+          element.style.setProperty('--followup-start', style.paddingLeft)
+          element.style.setProperty('--followup-end', style.paddingRight)
+        }
+        align()
+        const observer = new ResizeObserver(align)
+        observer.observe(editor)
+        return () => observer.disconnect()
+      }, [editor])
+
       let display = null
       if (active && editor?.parentElement) {
-        const style = getComputedStyle(editor)
         display = createPortal(h('span', {
           'data-dsh-followup-hint': '',
           'aria-hidden': true,
-          style: {
-            font: style.font,
-            '--followup-top': style.paddingTop,
-            '--followup-start': style.paddingLeft,
-            '--followup-end': style.paddingRight,
-          },
+          ref: alignHint,
         }, h('span', null, active), h('kbd', null, 'Tab')), editor.parentElement)
       }
       return h(React.Fragment, null, h('span', { hidden: true, ref: anchor }), display)
