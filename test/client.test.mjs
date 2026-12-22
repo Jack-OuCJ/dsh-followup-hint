@@ -12,7 +12,7 @@ const { createRoot } = require('react-dom/client')
 const source = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8')
 const suggestion = '请汇总验收结果。'
 
-function setup(t) {
+function setup(t, { mobile = false } = {}) {
   const dom = new JSDOM('<main></main>')
   const { document } = dom.window
   const resizeListeners = new Map()
@@ -96,6 +96,7 @@ function setup(t) {
         renderHint({
           ...injected,
           sessionId,
+          useMobile: () => mobile,
           useSession: select => select(current),
           useChat: select => select({ timeline: { turnOrder: [1], turns: new Map([[1, { end: current.end }]]) } }),
           useFollowupHint: source && (select => select(React.useSyncExternalStore(source.subscribe, source.getSnapshot))),
@@ -156,6 +157,13 @@ function setup(t) {
     composition(type) {
       act(() => editor().dispatchEvent(new dom.window.CompositionEvent(type, { bubbles: true })))
     },
+    space(options = {}) {
+      const event = new dom.window.InputEvent('beforeinput', {
+        inputType: 'insertText', data: ' ', bubbles: true, cancelable: true, ...options,
+      })
+      act(() => editor().dispatchEvent(event))
+      return event.defaultPrevented
+    },
     tab(options = {}) {
       const event = new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true, ...options })
       act(() => editor().dispatchEvent(event))
@@ -163,6 +171,59 @@ function setup(t) {
     },
   }
 }
+
+test('accepts a mobile space without keydown and leaves the next space to the editor', async t => {
+  const ui = setup(t, { mobile: true })
+  ui.set({ running: false })
+  assert.equal(ui.space(), false)
+  await ui.reply(0)
+  assert.equal(ui.space(), true)
+  assert.equal(ui.editor().textContent, suggestion)
+  assert.equal(ui.hint(), null)
+  assert.equal(ui.space(), false)
+  assert.equal(ui.inserted.length, 1)
+  ui.set({ draft: '' })
+  assert.deepEqual(ui.hint(), [suggestion, 'Space'])
+  assert.equal(ui.tab(), true)
+})
+
+test('leaves desktop spaces to the editor even when Tab can accept a hint', async t => {
+  const ui = setup(t)
+  ui.set({ running: false })
+  await ui.reply(0)
+  assert.equal(ui.space(), false)
+  assert.deepEqual(ui.hint(), [suggestion, 'Tab'])
+  assert.equal(ui.tab(), true)
+})
+
+test('does not consume mobile composition, paste, replacement or rejected insertions', async t => {
+  let time = 100
+  t.mock.method(Date, 'now', () => time)
+  const ui = setup(t, { mobile: true })
+  ui.set({ running: false })
+  await ui.reply(0)
+  for (const options of [
+    { isComposing: true }, { inputType: 'insertCompositionText' }, { inputType: 'insertFromPaste' },
+    { inputType: 'insertReplacementText' }, { data: '  ' }, { data: '字' }, { cancelable: false },
+  ]) assert.equal(ui.space(options), false)
+  ui.composition('compositionstart')
+  assert.equal(ui.space(), false)
+  ui.composition('compositionend')
+  assert.equal(ui.space(), false)
+  time += 11
+  ui.editor().setAttribute('data-composer-composing', '')
+  assert.equal(ui.space(), false)
+  ui.editor().removeAttribute('data-composer-composing')
+  ui.set({ menuOpen: true })
+  assert.equal(ui.space(), false)
+  ui.set({ menuOpen: false, capturedRev: 1 })
+  assert.equal(ui.space(), false)
+  ui.set({ capturedRev: undefined, insertionAllowed: false })
+  assert.equal(ui.space(), false)
+  assert.deepEqual(ui.inserted, [])
+  ui.set({ insertionAllowed: true })
+  assert.equal(ui.space(), true)
+})
 
 test('restores the same hint after deleting draft text or attachments without requesting another hint', async t => {
   const ui = setup(t)
