@@ -86,7 +86,8 @@ window.__ModuleLoader__.load({
       return { source, keepTurn, request }
     }
 
-    function Hint({ useSession, useChat, useInput, inputActions, useFollowupHint, keepHintTurn, requestHint }) {
+    function Hint({ useMobile, useSession, useChat, useInput, inputActions, useFollowupHint, keepHintTurn, requestHint }) {
+      const mobile = useMobile()
       const running = useSession(state => state.running)
       const ready = useSession(state => state.openState === 'open' && !state.removed)
       const removed = useSession(state => state.removed)
@@ -151,9 +152,17 @@ window.__ModuleLoader__.load({
           setIsComposing(false)
         }
         function onKey(event) {
-          if (!active || !editor?.contains(event.target) || event.defaultPrevented || event.key !== 'Tab') return
+          if (event.key !== 'Tab' || event.keyCode === 229) return
           if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.repeat) return
-          if (event.isComposing || event.keyCode === 229 || composing.current || Date.now() < composingUntil.current) return
+          accept(event)
+        }
+        // Soft keyboards can insert a space without a usable keydown.
+        function onBeforeInput(event) {
+          if (event.inputType === 'insertText' && event.data === ' ' && event.cancelable) accept(event)
+        }
+        function accept(event) {
+          if (!active || !editor?.contains(event.target) || event.defaultPrevented) return
+          if (event.isComposing || composing.current || Date.now() < composingUntil.current) return
           if (!editor.matches(editableInput) || editor.matches(composingEditor) || card.querySelector(menu)) return
           const span = inputActions.captureInsertion()
           if (span.draftRev !== draftRev || !inputActions.insertText(active, span)) return
@@ -163,12 +172,14 @@ window.__ModuleLoader__.load({
         card.addEventListener('compositionstart', startComposition, true)
         card.addEventListener('compositionend', endComposition, true)
         card.addEventListener('keydown', onKey, true)
+        if (mobile) card.addEventListener('beforeinput', onBeforeInput, true)
         return () => {
           card.removeEventListener('compositionstart', startComposition, true)
           card.removeEventListener('compositionend', endComposition, true)
           card.removeEventListener('keydown', onKey, true)
+          if (mobile) card.removeEventListener('beforeinput', onBeforeInput, true)
         }
-      }, [editor, active, draftRev, inputActions])
+      }, [editor, active, draftRev, inputActions, mobile])
 
       // Themes can resize the editor after the suggestion mounts without a React render.
       const alignHint = React.useCallback(element => {
@@ -191,7 +202,7 @@ window.__ModuleLoader__.load({
           'data-dsh-followup-hint': '',
           'aria-hidden': true,
           ref: alignHint,
-        }, h('span', null, active), h('kbd', null, 'Tab')), editor.parentElement)
+        }, h('span', null, active), h('kbd', null, mobile ? 'Space' : 'Tab')), editor.parentElement)
       }
       return h(React.Fragment, null, h('span', { hidden: true, ref: anchor }), display)
     }
@@ -224,6 +235,6 @@ window.__ModuleLoader__.load({
       ))
     }
 
-    return { inject: ['slots'], apply }
+    return { inject: ['slots', 'uiResponsive'], apply }
   },
 })
