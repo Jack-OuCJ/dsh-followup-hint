@@ -15,10 +15,10 @@
     "test": "node --test"
   },
   "engines": {
-    "dsh": ">=0.2.3-alpha.3 <0.3.0 || 0.3.0-rc.1"
+    "dsh": ">=0.2.3-alpha.3 <0.3.0 || 0.3.0-rc.1 || 0.4.0-alpha.1"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-llm": ">=0.2.3-alpha.3 <0.3.0 || 0.3.0-rc.1",
+    "@deepseek-ai/dsh-llm": ">=0.2.3-alpha.3 <0.3.0 || 0.3.0-rc.1 || 0.4.0-alpha.1",
     "@deepseek-ai/schemastery": ">=3.20.0-alpha.2 <4"
   },
   "devDependencies": {
